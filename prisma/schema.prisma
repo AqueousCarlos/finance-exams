@@ -1,0 +1,306 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+  EDITOR
+}
+
+enum ExamStatus {
+  DRAFT
+  PUBLISHED
+  ENDED
+  ARCHIVED
+}
+
+enum NegativeMarksMode {
+  DO_NOT_APPLY
+  APPLY_PERCENTAGE
+}
+
+enum QuestionPickingMode {
+  AUTO_PICK
+  MANUAL_PICK
+  ALL_IN_SECTION
+}
+
+enum AvailabilityType {
+  ALWAYS
+  SPECIFIC_TIME
+}
+
+enum AssignToType {
+  LINKS
+  GROUPS
+  SERIES
+}
+
+enum ResultDisplayMode {
+  DO_NOT_DISCLOSE
+  SCORE_ONLY
+  DETAILED_REPORT
+}
+
+enum QuestionOrderMode {
+  DO_NOT_SHUFFLE
+  SHUFFLE_QUESTIONS
+  SHUFFLE_BOTH
+}
+
+enum QuestionDisplayMode {
+  ONE_PER_PAGE
+  ALL_ON_PAGE
+}
+
+enum ExamMode {
+  TEST
+  PRACTICE
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  EXPIRED
+}
+
+model SiteSettings {
+  id               String   @id @default("default")
+  portalTitleEn    String   @default("MINGNAV CVAP Exam Portal")
+  portalTitleZh    String   @default("MINGNAV CVAP 模擬考試平台")
+  portalSubtitleEn String   @default("HKSI Virtual Asset Professional Mock Examination Platform")
+  portalSubtitleZh String   @default("HKSI 虛擬資產專業資格模擬考試系統")
+  logoDataUrl      String?
+  heroBadgeEn      String   @default("CVAP Bilingual Mock Exam (EN / 繁體中文)")
+  heroBadgeZh      String   @default("CVAP 雙語模擬考試（英文 / 繁體中文）")
+  heroTitleEn      String   @default("Virtual Asset Licensing & Regulatory Mock Exams")
+  heroTitleZh      String   @default("虛擬資產牌照及法規模擬考試")
+  heroDescEn       String   @default("Practice under real exam timing with bilingual English & Traditional Chinese questions, built-in calculator, question flagging, and detailed post-exam answer explanations.")
+  heroDescZh       String   @default("提供真實考試計時、中英雙語題目、內置計算機、標記題目功能，以及考後詳盡答案解析。")
+  examHeaderTitle  String   @default("MINGNAV")
+  examLogoDataUrl  String?
+  updatedAt        DateTime @updatedAt
+}
+
+model AdminUser {
+  id           String          @id @default(cuid())
+  email        String          @unique
+  name         String
+  passwordHash String
+  role         AdminRole       @default(ADMIN)
+  mfaEnabled   Boolean         @default(false)
+  mfaSecretEnc String?
+  ipAllowlist  String[]        @default([])
+  isActive     Boolean         @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  auditLogs    AdminAuditLog[]
+}
+
+model AdminAuditLog {
+  id        String    @id @default(cuid())
+  adminId   String
+  admin     AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  action    String
+  target    String?
+  detail    String?
+  ipAddress String?
+  createdAt DateTime  @default(now())
+
+  @@index([adminId, createdAt])
+}
+
+model CandidateUser {
+  id           String        @id @default(cuid())
+  username     String        @unique
+  passwordHash String
+  fullName     String
+  email        String?
+  isActive     Boolean       @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  attempts     ExamAttempt[]
+}
+
+model MainSection {
+  id            String    @id @default(cuid())
+  name          String    @unique
+  nameZh        String?
+  slug          String    @unique
+  descriptionEn String?
+  descriptionZh String?
+  iconKey       String    @default("book")
+  colorHex      String    @default("#1b9aaa")
+  sortOrder     Int       @default(0)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  subSections   Section[]
+}
+
+model Section {
+  id                  String       @id @default(cuid())
+  mainSectionId       String?
+  mainSection         MainSection? @relation(fields: [mainSectionId], references: [id], onDelete: SetNull)
+  name                String       @unique
+  nameZh              String?
+  slug                String       @unique
+  description         String?
+  sortOrder           Int          @default(0)
+  isActive            Boolean      @default(true)
+  requiresLogin       Boolean      @default(false)
+  accessUsername      String?
+  accessPasswordHash  String?
+  allowedCandidateIds String[]     @default([])
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  questions           Question[]
+  exams               Exam[]
+}
+
+model Question {
+  id               String         @id @default(cuid())
+  sectionId        String
+  section          Section        @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  qid              Int            @unique
+  questionType     String         @default("Multiple Choice (Radiobutton)")
+  questionRaw      String
+  questionEn       String
+  questionZh       String
+  options          Json           // Array<{ key: string; raw: string; en: string; zh: string }>
+  correctAnswerEnc String         // AES-256-GCM encrypted JSON string (e.g. ["D"])
+  explanationEnc   String         // AES-256-GCM encrypted explanation text
+  noOfAnswers      Int            @default(4)
+  marks            Float          @default(1)
+  negativeMarksPct Float          @default(0)
+  difficultyLevel  Int            @default(2) // 1=Easy, 2=Avg, 3=Hard
+  directionId      String?
+  isTestMaker      Boolean        @default(true)
+  tags             String?
+  answerOption     Int            @default(1)
+  isActive         Boolean        @default(true)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  examQuestions    ExamQuestion[]
+
+  @@index([sectionId, qid])
+}
+
+model Exam {
+  id                    String              @id @default(cuid())
+  slug                  String              @unique
+  name                  String              @db.VarChar(100)
+  brandName             String              @default("MINGNAV GROUP")
+  status                ExamStatus          @default(PUBLISHED)
+  subSectionId          String?
+  subSection            Section?            @relation(fields: [subSectionId], references: [id], onDelete: SetNull)
+
+  // Authentication Requirement
+  requiresLogin         Boolean             @default(false)
+  allowedCandidateIds   String[]            @default([])
+
+  // Basic Info (Backend Step 2) - 0 = Unlimited
+  durationMinutes       Int                 @default(15)
+  negativeMarksMode     NegativeMarksMode   @default(DO_NOT_APPLY)
+  questionPickingMode   QuestionPickingMode @default(AUTO_PICK)
+  autoPickCount         Int                 @default(10)
+  allowEarlySubmit      Boolean             @default(true)
+  availabilityType      AvailabilityType    @default(ALWAYS)
+  availableFrom         DateTime?
+  availableTo           DateTime?
+  dailySlotEnabled      Boolean             @default(false)
+  dailySlotStart        String?
+  dailySlotEnd          String?
+  displayCountdown      Boolean             @default(true)
+  assignTo              AssignToType        @default(LINKS)
+
+  // Advance Options - Grading & Accessibility (Page 3)
+  allowPartialMarks     Boolean             @default(false)
+  showResultIn          String              @default("PERCENTAGE") // PERCENTAGE | MARKS
+  decimalPlaces         Int                 @default(0)
+  resultType            String              @default("PASS_FAIL")  // PASS_FAIL | SCORE_ONLY
+  minPassPercentage     Float               @default(80)
+  passFeedback          String?
+  failFeedback          String?
+  examMode              ExamMode            @default(TEST)
+  allowQuestionBack     Boolean             @default(true)
+  allowSectionBack      Boolean             @default(true)
+  disabilityAllowance   Boolean             @default(false)
+  certificateEnabled    Boolean             @default(false)
+
+  // Advance Options - Display & Order (Page 4)
+  displayResults        ResultDisplayMode   @default(DETAILED_REPORT)
+  displayAfterElapsed   Boolean             @default(false)
+  allowCandidateReview  Boolean             @default(true)
+  questionOrder         QuestionOrderMode   @default(DO_NOT_SHUFFLE)
+  shuffleAcrossSections Boolean             @default(false)
+  textHighlighter       Boolean             @default(true)
+  questionDisplay       QuestionDisplayMode @default(ONE_PER_PAGE)
+  screenType            String              @default("Default")
+  watermark             String?
+  interfaceLanguage     String              @default("en")
+  mandatoryAllQuestions Boolean             @default(false)
+
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  examQuestions         ExamQuestion[]
+  attempts              ExamAttempt[]
+}
+
+model ExamQuestion {
+  id         String   @id @default(cuid())
+  examId     String
+  exam       Exam     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  sortOrder  Int      @default(0)
+
+  @@unique([examId, questionId])
+  @@index([examId, sortOrder])
+}
+
+model ExamAttempt {
+  id                    String         @id @default(cuid())
+  examId                String
+  exam                  Exam           @relation(fields: [examId], references: [id], onDelete: Cascade)
+  candidateUserId       String?
+  candidateUser         CandidateUser? @relation(fields: [candidateUserId], references: [id], onDelete: SetNull)
+  candidateUsername     String?
+  candidateName         String         @default("Open Access Candidate")
+  candidateEmail        String?
+  accessType            String         @default("openaccess")
+  examModeSnapshot      ExamMode       @default(TEST)
+  questionOrderIds      Json           // Array<string> of Question IDs
+  optionOrderMap        Json?          // Record<questionId, string[]> if shuffled
+  answersJson           Json           // Record<questionId, { selectedKeys: string[]; flagged: boolean; dropped: boolean; timeSpentSec: number }>
+  startedAt             DateTime       @default(now())
+  expiresAt             DateTime
+  submittedAt           DateTime?
+  status                AttemptStatus  @default(IN_PROGRESS)
+  totalQuestions        Int            @default(0)
+  correctCount          Int            @default(0)
+  partialCount          Int            @default(0)
+  incorrectCount        Int            @default(0)
+  unansweredCount       Int            @default(0)
+  scoreMarks            Float          @default(0)
+  maxMarks              Float          @default(0)
+  negativeMarksDeducted Float          @default(0)
+  percentage            Float          @default(0)
+  passed                Boolean        @default(false)
+  timeTakenSec          Int            @default(0)
+  rating                Int?
+  feedbackText          String?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([examId, createdAt])
+  @@index([candidateUserId, createdAt])
+}
